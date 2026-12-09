@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>正規表現演習</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1><a class="home" href="#intro" title="最初の画面に戻る">正規表現演習</a></h1>
+    <button id="app-version" type="button" class="app-version" title="更新履歴を見る">β版</button>
+    <span id="py-status" class="py-status loading">Python を準備しています…（初回は数十秒かかります）</span>
+  </div>
+  <nav class="stepnav">
+    <button id="prev" type="button" aria-label="前へ">‹ 前へ</button>
+    <select id="jump" aria-label="段階を選ぶ"></select>
+    <button id="next" type="button" aria-label="次へ">次へ ›</button>
+  </nav>
+  <div class="saveload">
+    <button id="save-browser" type="button" title="同じPC・同じブラウザで続けるとき">ブラウザに保存</button>
+    <button id="save-progress" type="button" title="別のPCで続けるとき。ファイルをダウンロードします">ファイルに保存</button>
+    <button id="load-progress" type="button" title="保存したファイルをアップロードして、続きから始めます">ファイルから再開</button>
+    <span id="save-note" class="save-note" aria-live="polite"></span>
+    <input type="file" id="load-file" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main id="main">
+  <section id="explain" class="pane explain" aria-live="polite"></section>
+  <section id="work" class="pane work"></section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="steps.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
