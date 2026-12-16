@@ -9,11 +9,48 @@
   const DATA_URL = "data/report.txt";
 
   // 版の番号と更新履歴（新しいものを上に足す）
-  const APP_VERSION = "0.1.0";
+  const APP_VERSION = "0.2.0";
   const CHANGELOG = [
+    { v: "0.2.0", date: "2026-12-15", items: ["段階ごとのメモ欄（引っかかったところ・どう解決したか）", "試したパターンの履歴", "保存ファイルにメモと履歴を追加（前の版のファイルも読めます）", "段階2の答えに \\s についての注", "1つのパターンでは難しい段階を分けた（本文でない行・ページをまたいだ段落・期間の印・死者の内訳の印・病名ごとの行分け）。29段階から35段階に", "進み具合を段階の id で保存するようにした（前の版で入力した答え・メモは、そのまま引き継がれます）", "学習記録の出力（試行回数・答えの使い方（● ボタンで入れた・○ 欄を開いて見た）。書いたメモは2枚目以降。途中経過でも PDF に保存できる）"] },
     { v: "0.1.0", date: "2026-12-09", items: ["β版を公開。4部29段階の演習、Google Colab 用のノートブック（ベースコード・完成品）、進み具合の保存（ブラウザ・ファイル）"] },
   ];
-  const STORE = "rx-lesson-v1-code-";
+  // 保存は段階の番号ではなく id（steps.js）で引く。段階を足したり分けたりしても、ほかの段階の入力がずれない
+  const STORE = "rx-lesson-v2-code-";
+  const MEMO_STORE = "rx-lesson-v2-memo-"; // 段階ごとのメモ { stuck, solved }
+  const HIST_STORE = "rx-lesson-v2-hist-"; // 段階ごとの、試したパターンの履歴（配列）
+  // v0.1.0 までは段階の番号（0 から）で保存していた。その番号が、いまのどの段階にあたるか。
+  // 2つに分けた段階は、前の版の答えがそのまま当てはまる側に送る（期間の印と病名の分け方は作り直したので、合わないことがある）
+  const V1_IDS = ["quotes", "trailing-space", "running-head", "title-lines", "hyphen", "join-cases", "inner-newline", "blank-lines",
+    "morbidity", "dash-tab", "nj-period", "mark-of", "state-city", "empty-place", "copy-place", "num-words", "and-comma",
+    "deaths-from", "reported", "from-order", "indiana", "mark-notreported", "mark-cases", "drop-sentence", "drop-empty",
+    "split-cases", "split-disease", "disease-num", "unmark"];
+  const key = (i) => STEPS[i].id;
+  // 前の版の保存（番号で引く）を、id で引く形に写す。一度だけ。前の版の保存は消さずに残す
+  (function migrateV1() {
+    try {
+      if (localStorage.getItem("rx-lesson-v2-migrated")) return;
+      const pairs = [["rx-lesson-v1-code-", STORE], ["rx-lesson-v1-memo-", MEMO_STORE], ["rx-lesson-v1-hist-", HIST_STORE]];
+      V1_IDS.forEach((id, i) => pairs.forEach(([from, to]) => {
+        const v = localStorage.getItem(from + i);
+        if (v !== null && localStorage.getItem(to + id) === null) localStorage.setItem(to + id, v);
+      }));
+      localStorage.setItem("rx-lesson-v2-migrated", new Date().toISOString());
+    } catch (e) { /* 保存できない環境 */ }
+  })();
+  // 保存ファイルの codes・memos・history を、id で引く形にそろえる（version 2 までのファイルは段階の番号 1〜29 で引く）
+  function filedById(obj, version) {
+    const out = {};
+    if (!obj || typeof obj !== "object") return out;
+    Object.keys(obj).forEach((k) => {
+      const id = version >= 3 ? k : V1_IDS[Number(k) - 1];
+      if (id) out[id] = obj[k];
+    });
+    return out;
+  }
+  const LOG_STORE = "rx-lesson-v2-log-";   // 段階ごとの学習の記録（試行回数など。学習記録の出力に使う）
+  const NAME_STORE = "rx-lesson-v2-name";  // 学習記録に書く氏名
+  const SID_STORE = "rx-lesson-v2-sid";    // 学習記録に書く学籍番号（任意）
+  const HIST_MAX = 50;                   // 1段階あたりの上限。超えたら古いものから捨てる
 
   // 学生にも見せる道具（Colab 用の書き出しにも使う）
   const HELPERS = `import re
@@ -60,7 +97,8 @@ def _run(code, inp):
   const ref = [];       // ref[i]：お手本のコードを順に当てた、段階 i のあとのテキスト
   const refSpans = [];  // お手本の段階 i で当たった所（入力は ref[i-1]）
   const userOut = [];   // userOut[i]：学生のコードの結果（失敗したら null）
-  const pages = [{ type: "intro" }].concat(STEPS.map((s, i) => ({ type: "step", i })), [{ type: "final" }]);
+  const pages = [{ type: "intro" }].concat(STEPS.map((s, i) => ({ type: "step", i })), [{ type: "final" }, { type: "record" }]);
+  const FINAL = N + 1, RECORD = N + 2; // pages の中の位置
   let cur = 0;
   let view = "hits";
 
@@ -79,12 +117,107 @@ def _run(code, inp):
     return !!subs && subs.every((sb) => sb.before === "");
   }
   function loadCode(i) {
-    try { const v = localStorage.getItem(STORE + i); if (v !== null) return v; } catch (e) { /* 保存できない環境 */ }
+    try { const v = localStorage.getItem(STORE + key(i)); if (v !== null) return v; } catch (e) { /* 保存できない環境 */ }
     return blankCode(i);
   }
   function saveCode(i, v) {
-    try { if (isBlank(v)) localStorage.removeItem(STORE + i); else localStorage.setItem(STORE + i, v); } catch (e) { /* 無視 */ }
+    try { if (isBlank(v)) localStorage.removeItem(STORE + key(i)); else localStorage.setItem(STORE + key(i), v); } catch (e) { /* 無視 */ }
   }
+  // ───── メモと、試したパターンの履歴 ─────
+  function cleanMemo(m) {
+    const s = (v) => (typeof v === "string" ? v : "");
+    return { stuck: s(m && m.stuck), solved: s(m && m.solved) };
+  }
+  function memoIsEmpty(m) { return !m.stuck.trim() && !m.solved.trim(); }
+  function loadMemo(i) {
+    try { const v = localStorage.getItem(MEMO_STORE + key(i)); if (v !== null) return cleanMemo(JSON.parse(v)); } catch (e) { /* 保存できない環境・壊れた値 */ }
+    return { stuck: "", solved: "" };
+  }
+  function saveMemo(i, m) {
+    m = cleanMemo(m);
+    try { if (memoIsEmpty(m)) localStorage.removeItem(MEMO_STORE + key(i)); else localStorage.setItem(MEMO_STORE + key(i), JSON.stringify(m)); } catch (e) { /* 無視 */ }
+  }
+  // 履歴の1件：{ t: 日時, code, subs: [{before, after}]（入力欄の形のときだけ）, count, same, error }
+  function cleanHist(a) {
+    if (!Array.isArray(a)) return [];
+    return a.filter((h) => h && typeof h === "object" && typeof h.code === "string").slice(-HIST_MAX).map((h) => ({
+      t: typeof h.t === "string" ? h.t : "",
+      code: h.code,
+      subs: Array.isArray(h.subs) ? h.subs.map((sb) => ({ before: String(sb && sb.before != null ? sb.before : ""), after: String(sb && sb.after != null ? sb.after : "") })) : null,
+      count: typeof h.count === "number" ? h.count : null,
+      same: h.same === true,
+      error: typeof h.error === "string" ? h.error : null,
+      src: h.src === "answer" ? h.src : null,
+    }));
+  }
+  function loadHist(i) {
+    try { const v = localStorage.getItem(HIST_STORE + key(i)); if (v !== null) return cleanHist(JSON.parse(v)); } catch (e) { /* 無視 */ }
+    return [];
+  }
+  function saveHist(i, a) {
+    a = cleanHist(a);
+    try { if (!a.length) localStorage.removeItem(HIST_STORE + key(i)); else localStorage.setItem(HIST_STORE + key(i), JSON.stringify(a)); } catch (e) { /* 無視 */ }
+  }
+  // 実行のたびに呼ぶ。直前と同じコードなら重ねて記録せず、試行の回数にも数えない
+  // （試行の回数は、50件で捨てる履歴とは別に logRun で数える）
+  function recordRun(i, code, r) {
+    const a = loadHist(i);
+    if (a.length && a[a.length - 1].code === code && !r.src) {
+      // 前の段階を直すと、同じコードでも結果が変わることがある。最後の結果だけは書き換える
+      const g = loadLog(i); g.lastSame = !!r.same; saveLog(i, g);
+      return;
+    }
+    logRun(i, r);
+    const subs = parseSubs(code);
+    a.push({ t: new Date().toISOString(), code, subs: subs ? subs.map((sb) => ({ before: sb.before, after: sb.after })) : null,
+      count: r.count, same: r.same, error: r.error, src: r.src || null });
+    saveHist(i, a.slice(-HIST_MAX));
+  }
+
+  // ───── 学習の記録（学習記録の出力に使う） ─────
+  // 段階ごとに { runs: 実行した回数, ok: お手本と同じになった回数, firstOk: 初めて同じになったのが何回目か,
+  //   first, last: 最初と最後に実行した日時, lastSame: 最後の実行がお手本と同じだったか,
+  //   opened: 答えの欄を初めて開いた日時, inserted: 「答え（お手本）を入れる」を押した回数 }
+  // 履歴（試したパターン）は50件で古いものを捨てるが、こちらは数だけなので捨てない
+  function cleanLog(g) {
+    g = g && typeof g === "object" ? g : {};
+    const n = (v) => (typeof v === "number" && v >= 0 ? Math.floor(v) : 0);
+    const t = (v) => (typeof v === "string" ? v : null);
+    return { runs: n(g.runs), ok: n(g.ok), firstOk: typeof g.firstOk === "number" ? g.firstOk : null, first: t(g.first), last: t(g.last),
+      lastSame: g.lastSame === true, opened: t(g.opened), inserted: n(g.inserted) };
+  }
+  // 記録がまだない段階（この機能より前に使った人）は、残っている履歴から作る
+  function logFromHist(i) {
+    const h = loadHist(i);
+    const k = h.findIndex((x) => x.same);
+    return cleanLog({ runs: h.length, ok: h.filter((x) => x.same).length, firstOk: k < 0 ? null : k + 1,
+      first: h.length ? h[0].t : null, last: h.length ? h[h.length - 1].t : null, lastSame: h.length ? h[h.length - 1].same : false,
+      inserted: h.filter((x) => x.src === "answer").length });
+  }
+  function loadLog(i) {
+    try { const v = localStorage.getItem(LOG_STORE + key(i)); if (v !== null) return cleanLog(JSON.parse(v)); } catch (e) { /* 無視 */ }
+    return logFromHist(i);
+  }
+  function saveLog(i, g) {
+    try { localStorage.setItem(LOG_STORE + key(i), JSON.stringify(cleanLog(g))); } catch (e) { /* 無視 */ }
+  }
+  function logRun(i, r) {
+    const g = loadLog(i), now = new Date().toISOString();
+    g.runs += 1;
+    g.first = g.first || now;
+    g.last = now;
+    g.lastSame = !!r.same;
+    if (r.same) { g.ok += 1; if (g.firstOk === null) g.firstOk = g.runs; }
+    saveLog(i, g);
+  }
+  function logEvent(i, what) {
+    const g = loadLog(i);
+    if (what === "opened") { if (g.opened) return; g.opened = new Date().toISOString(); }
+    else g[what] += 1;
+    saveLog(i, g);
+  }
+  const pendingSrc = {}; // 次の実行の履歴に付ける印（"answer"：「答え（お手本）を入れる」で入れた）
+
   const done = []; // done[i]：段階 i がお手本と同じ結果になったか
   function inputOf(i) {
     if (i === 0) return { text: raw, mine: true };
@@ -145,19 +278,27 @@ def _run(code, inp):
   function saveBrowser() {
     if (!storageOK()) { alert("このブラウザでは保存できない設定になっています（プライベートモードなど）。「ファイルに保存」を使ってください。"); return; }
     if ($("code") && pages[cur].type === "step") saveCode(pages[cur].i, currentCode());
-    let n = 0;
-    for (let i = 0; i < N; i++) if (!isBlank(loadCode(i))) n++;
-    try { localStorage.setItem("rx-lesson-v1-saved", new Date().toISOString()); } catch (e) { /* 無視 */ }
-    note(`このブラウザに保存しました（入力した段階：${n}／${N}、お手本と同じ：${done.filter(Boolean).length}）`);
+    if ($("memo-stuck") && pages[cur].type === "step") saveMemo(pages[cur].i, currentMemo());
+    let n = 0, m = 0;
+    for (let i = 0; i < N; i++) { if (!isBlank(loadCode(i))) n++; if (!memoIsEmpty(loadMemo(i))) m++; }
+    try { localStorage.setItem("rx-lesson-v2-saved", new Date().toISOString()); } catch (e) { /* 無視 */ }
+    note(`このブラウザに保存しました（入力した段階：${n}／${N}、お手本と同じ：${done.filter(Boolean).length}、メモを書いた段階：${m}）`);
   }
 
   // ───── 進み具合の保存と読み込み（ファイル） ─────
   function saveProgress() {
     const codes = {};
-    for (let i = 0; i < N; i++) { const c = loadCode(i); if (!isBlank(c)) codes[i + 1] = c; }
+    const memos = {}, history = {}, logs = {};
+    if ($("memo-stuck") && pages[cur].type === "step") saveMemo(pages[cur].i, currentMemo());
+    for (let i = 0; i < N; i++) {
+      const c = loadCode(i); if (!isBlank(c)) codes[key(i)] = c;
+      const m = loadMemo(i); if (!memoIsEmpty(m)) memos[key(i)] = m;
+      const h = loadHist(i); if (h.length) history[key(i)] = h;
+      const g = loadLog(i); if (g.runs || g.opened || g.inserted) logs[key(i)] = g;
+    }
     const d = new Date();
     const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-    const data = { app: "regex_lesson", version: 1, appVersion: APP_VERSION, saved: d.toISOString(), done: done.filter(Boolean).length, codes };
+    const data = { app: "regex_lesson", version: 3, appVersion: APP_VERSION, saved: d.toISOString(), done: done.filter(Boolean).length, name: loadText(NAME_STORE), sid: loadText(SID_STORE), codes, memos, history, logs };
     download(`regex_progress_${ymd}.json`, JSON.stringify(data, null, 1), "application/json");
     note(`ファイル regex_progress_${ymd}.json をダウンロードしました。なくさないように保管してください`);
   }
@@ -166,14 +307,26 @@ def _run(code, inp):
     r.onload = () => {
       let data;
       try { data = JSON.parse(r.result); } catch (e) { alert("ファイルを読めませんでした。「ファイルに保存」で作ったファイルを選んでください。"); return; }
-      if (!data || data.app !== "regex_lesson" || typeof data.codes !== "object") { alert("この演習の進み具合のファイルではありません。"); return; }
+      if (!data || data.app !== "regex_lesson" || !data.codes || typeof data.codes !== "object") { alert("この演習の進み具合のファイルではありません。"); return; }
       const verNote = data.appVersion && data.appVersion !== APP_VERSION
         ? `\n\nこのファイルは前の版（v${data.appVersion}）で保存したものです（いまは v${APP_VERSION}）。段階の内容が変わっていると、一部の入力が合わないことがあります。` : "";
-      if (!confirm(`${data.saved ? data.saved.slice(0, 10) + " に" : ""}保存した進み具合を読み込みます。いまこのブラウザにある入力は置き換わります。よろしいですか？${verNote}`)) return;
+      // version 1 のファイルには memos と history がない。そのときは空として扱う
+      // version 3 からは段階の id で、それより前は段階の番号で引く
+      const ver = typeof data.version === "number" ? data.version : 1;
+      const codes = filedById(data.codes, ver), memos = filedById(data.memos, ver), history = filedById(data.history, ver);
+      const logs = filedById(data.logs, ver); // 学習の記録（version 3 から）。ないときは履歴から作り直す
+      const oldNote = !data.memos && !data.history
+        ? "\n\nこのファイルにはメモと試したパターンの履歴が入っていません（前の版の保存形式）。読み込むと、このブラウザにあるメモと履歴は消えます。" : "";
+      if (!confirm(`${data.saved && typeof data.saved === "string" ? data.saved.slice(0, 10) + " に" : ""}保存した進み具合を読み込みます。いまこのブラウザにある入力・メモ・履歴は置き換わります。よろしいですか？${verNote}${oldNote}`)) return;
       for (let i = 0; i < N; i++) {
-        const c = data.codes[i + 1];
-        try { if (typeof c === "string" && !isBlank(c)) localStorage.setItem(STORE + i, c); else localStorage.removeItem(STORE + i); } catch (e) { /* 無視 */ }
+        const c = codes[key(i)];
+        try { if (typeof c === "string" && !isBlank(c)) localStorage.setItem(STORE + key(i), c); else localStorage.removeItem(STORE + key(i)); } catch (e) { /* 無視 */ }
+        saveMemo(i, memos[key(i)]);
+        saveHist(i, history[key(i)]);
+        try { if (logs[key(i)]) saveLog(i, logs[key(i)]); else localStorage.removeItem(LOG_STORE + key(i)); } catch (e) { /* 無視 */ }
       }
+      if (typeof data.name === "string") saveText(NAME_STORE, data.name);
+      if (typeof data.sid === "string") saveText(SID_STORE, data.sid);
       if (py) recomputeFrom(0);
       const next = done.findIndex((x) => !x);
       alert(`読み込みました。${next < 0 ? "すべての段階が終わっています。" : `段階 ${next + 1} から続けられます。`}`);
@@ -312,13 +465,18 @@ def _run(code, inp):
         <li>左の解説と「やりたいこと」を読み、右の入力欄に <code>before</code>（探すパターン）と <code>after</code>（置き換える文字）を書いて「▶ 実行」を押します。</li>
         <li>「当たったところ」「変わったところ」で、何が起きたかを確かめます。結果は「お手本と同じ結果か」で判定され、同じなら上の一覧に ✓ が付きます。</li>
         <li>分からないときは、左の「答え：お手本のパターンと読み方」を開くか、「答え（お手本）を入れる」を押します。答えを見たあとで、一部を変えて試すのも勉強になります。</li>
+        <li>右の下にある「メモ」に、引っかかったところと、どう解決したか（調べた先も）を書き残そう。メモは自分用ですが、あとで提出物にもなります。実行したパターンは「この段階で試したパターン」に自動で残るので、書くときの手がかりにしてください。</li>
         <li>各段階の入力は、ひとつ前の段階の<strong>あなたの結果</strong>です。前の段階がまだ空のときやエラーのときは、お手本の結果を使います。</li>
       </ul>
+
+      <h3>学習記録</h3>
+      <p>最後の「学習記録」のページで、いつでも学習の記録を PDF に保存できます。途中まででも、結果がお手本と違っていてもかまいません。</p>
+      <p>学習記録には、次のことが載ります：段階ごとの試行の回数、お手本と同じ結果になったか、答えの欄を開いたか、答えをどう使ったか（●「答え（お手本）を入れる」ボタンで入れた、○ 答えの欄を開いて見た）。答えを見ること自体は悪いことではありません。見たあとでどう考えたかを、メモに書いておこう。</p>
 
       <h3>途中でやめるとき・続きから始めるとき</h3>
       <p>保存のしかたは2つあります。PC が変わるかもしれないときは、<strong>両方</strong>しておくと安心です。</p>
       <ul>
-        <li><strong>ブラウザに保存</strong>（同じ PC・同じブラウザで続けるとき）：上のバーの「ブラウザに保存」を押します。入力するたびにも自動で保存されています。次にこのページを開けば、続きから始められます。ブラウザの履歴やキャッシュを消すと、保存した内容も消えます。</li>
+        <li><strong>ブラウザに保存</strong>（同じ PC・同じブラウザで続けるとき）：上のバーの「ブラウザに保存」を押します。入力するたびにも自動で保存されています（メモも同じです）。次にこのページを開けば、続きから始められます。ブラウザの履歴やキャッシュを消すと、保存した内容も消えます。</li>
         <li><strong>ファイルに保存</strong>（別の PC で続けるとき）：「ファイルに保存」を押すと、ファイル（regex_progress_日付.json）がダウンロードされます。メールや USB メモリ、クラウドなどで持ち運べます。続きを始めるときは、そのページで「ファイルから再開」を押して、このファイルを選びます。</li>
       </ul>
 
@@ -364,7 +522,7 @@ def _run(code, inp):
       <h3>Google Colab でも動かせます</h3>
       <p>このページだけで演習はできますが、Google Colab で同じことをしたい人のために、ノートブックを用意しています。史料のテキストは、ノートブックがインターネットから読み込みます。</p>
       ${colabButtons("base", "ベースコード：道具と史料の読み込み、置換のひな形だけ。演習を自分で進める人向け")}
-      ${colabButtons("model", "完成品：お手本の29段階がすべて入ったもの。答え合わせや、全体の流れを見たい人向け")}
+      ${colabButtons("model", `完成品：お手本の${N}段階がすべて入ったもの。答え合わせや、全体の流れを見たい人向け`)}
       <p class="small">使い方：①「ノートブック（.ipynb）をダウンロード」を押す　②<a href="https://colab.research.google.com/" target="_blank" rel="noopener">Google Colab</a> を開き、「ファイル」→「ノートブックをアップロード」でそのファイルを選ぶ　③上のセルから順に Shift＋Enter で実行する。<br>「コードをコピー」を押した場合は、<a href="https://colab.research.google.com/#create=true" target="_blank" rel="noopener">新しいノートブック</a>のセルに貼り付けて実行します。</p>
 
       <h3>出典とライセンス</h3>
@@ -376,8 +534,8 @@ def _run(code, inp):
       <p><button class="primary" type="button" onclick="location.hash='#step-1'">第1部から始める ›</button></p>`;
     wireColabButtons($("explain"));
     $("reset-all").onclick = () => {
-      if (!confirm("すべての段階の入力を消します。必要なら先に「ファイルに保存」を押してください。消してよろしいですか？")) return;
-      for (let i = 0; i < N; i++) saveCode(i, "");
+      if (!confirm("すべての段階の入力と、メモ・試したパターンの履歴を消します。必要なら先に「ファイルに保存」を押してください。消してよろしいですか？")) return;
+      for (let i = 0; i < N; i++) { saveCode(i, ""); saveMemo(i, null); saveHist(i, []); }
       if (py) recomputeFrom(0);
     };
   }
@@ -423,7 +581,22 @@ def _run(code, inp):
         <button type="button" role="tab" data-v="out">結果の全体</button>
         <button type="button" id="next2" class="primary next2">${i === N - 1 ? "表を確かめる ›" : "次の段階へ ›"}</button>
       </div>
-      <div id="view" class="view"></div>`;
+      <div id="view" class="view"></div>
+      <section class="memo" aria-label="メモ">
+        <h3>メモ（自分用。あとで提出物にもなります）</h3>
+        <label class="fld"><span>引っかかったところ</span>
+          <textarea id="memo-stuck" class="memo-text" rows="3" placeholder="例：\\s+$ にしたら、お手本と違う結果になった"></textarea></label>
+        <label class="fld"><span>どう解決したか（調べた先も書こう）</span>
+          <textarea id="memo-solved" class="memo-text" rows="3" placeholder="例：\\s が何に当たるかを調べて、〇〇だと分かった（調べた先：〇〇）"></textarea></label>
+        <p class="small">書くたびに、このブラウザに自動で保存されます。「入力を消す」を押しても、メモは消えません。</p>
+        <details id="hist" class="hist"${histOpen ? " open" : ""}><summary id="hist-sum"></summary><div id="hist-list"></div></details>
+      </section>`;
+    const memo0 = loadMemo(i);
+    $("memo-stuck").value = memo0.stuck;
+    $("memo-solved").value = memo0.solved;
+    ["memo-stuck", "memo-solved"].forEach((id) => $(id).addEventListener("input", () => saveMemo(i, currentMemo())));
+    $("hist").addEventListener("toggle", () => (histOpen = $("hist").open));
+    showHist(i);
     const ed = $("code");
     const setupFields = (code) => {
       const subs = parseSubs(code);
@@ -467,7 +640,12 @@ def _run(code, inp):
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doRun(i); }
     });
     $("run").onclick = () => doRun(i);
-    $("reset").onclick = () => { saveCode(i, s.code); setupFields(s.code); setRaw(false, s.code); if (py) doRun(i); };
+    $("reset").onclick = () => {
+      logEvent(i, "inserted"); pendingSrc[i] = "answer";
+      saveCode(i, s.code); setupFields(s.code); setRaw(false, s.code); if (py) doRun(i);
+    };
+    // 答えの欄を開いたことを記録する（学習記録に載る）
+    $("explain").querySelector("details.answer").addEventListener("toggle", (e) => { if (e.target.open) logEvent(i, "opened"); });
     $("clear").onclick = () => {
       const b = blankCode(i);
       saveCode(i, b); setupFields(b); setRaw(false, b);
@@ -516,6 +694,33 @@ def _run(code, inp):
     return buildCode(subs);
   }
 
+  function currentMemo() {
+    return { stuck: $("memo-stuck") ? $("memo-stuck").value : "", solved: $("memo-solved") ? $("memo-solved").value : "" };
+  }
+  let histOpen = false; // 履歴の折りたたみを開いていたか（段階を移っても保つ）
+  function fmtTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return "";
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function showHist(i) {
+    if (!$("hist-list")) return;
+    const a = loadHist(i).slice().reverse(); // 新しいものを上に
+    const runs = loadLog(i).runs;
+    $("hist-sum").textContent = `この段階で試したパターン（試行 ${runs} 回${a.length < runs ? `。新しい ${a.length} 件を表示` : ""}）`;
+    $("hist-list").innerHTML = a.length ? `<ol class="histlist">${a.map((h) => {
+      const res = h.error ? '<span class="ng">エラー</span>' : h.same ? '<span class="ok">✓ お手本と同じ</span>' : '<span class="ng">お手本と違う</span>';
+      const cnt = h.count === null ? "" : `　当たった数：${h.count}`;
+      const pat = h.subs
+        ? h.subs.map((sb) => `<div class="histpat">before：<code>${esc(sb.before)}</code>　after：<code>${sb.after === "" ? "（空）" : esc(sb.after)}</code></div>`).join("")
+        : `<pre class="block">${esc(h.code)}</pre>`;
+      const err = h.error ? `<div class="err">${esc(h.error)}</div>` : "";
+      const tag = h.src === "answer" ? '<span class="srctag">答え（お手本）を入れた</span>' : "";
+      return `<li><div class="histhead"><span class="small">${esc(fmtTime(h.t))}</span>　${res}<span class="small">${cnt}</span>${tag}</div>${pat}${err}</li>`;
+    }).join("")}</ol>` : '<p class="small">まだありません。「▶ 実行」を押すと、ここに記録されます。</p>';
+  }
+
   let lastRun = null; // {i, inp, res, model}
   function showInput(i) {
     if (!py) { $("view").innerHTML = ""; return; }
@@ -535,13 +740,18 @@ def _run(code, inp):
       lastRun = null; showInput(i);
       return;
     }
+    const src = pendingSrc[i] || null; // 答えを入れた・お手本を貼り付けたあとの実行か
+    delete pendingSrc[i];
     let res, model;
     try {
       model = runPy(STEPS[i].code, inp);
       res = runPy(code, inp);
     } catch (e) {
       userOut[i] = null;
+      done[i] = false;
       recomputeFrom(i + 1);
+      recordRun(i, code, { count: null, same: false, error: errText(e), src });
+      showHist(i);
       $("status").innerHTML = `<span class="ng">エラー</span>　<span class="err">${esc(errText(e))}</span>`;
       lastRun = null;
       showInput(i);
@@ -552,6 +762,8 @@ def _run(code, inp):
     recomputeFrom(i + 1);
     lastRun = { i, inp, res, model };
     const same = res.text === model.text;
+    recordRun(i, code, { count: res.count, same, error: null, src });
+    showHist(i);
     let diffNote = "";
     if (!same) {
       const a = res.text.split("\n"), b = model.text.split("\n");
@@ -599,11 +811,12 @@ def _run(code, inp):
       <p>${mine ? "あなたのコードで作った表です。" : "最後の段階がエラーだったため、お手本の結果を表示しています。"}全部で <strong>${rows.length}</strong> 行${bad ? `（5列になっていない行が <strong>${bad}</strong> 行あります）` : ""}。</p>
       <div class="actions">
         <button id="dl" class="primary" type="button">TSV をダウンロード</button>
+        <button id="to-record" type="button">学習記録へ ›</button>
       </div>
       <p class="small">TSV はタブ区切りのテキストです。Excel や Google スプレッドシートで開けます。</p>
       <h3>コードを持ち帰る（Google Colab 用）</h3>
-      ${colabButtons("mine", "あなたのコード：このページで書き換えた29段階をそのまま入れたもの")}
-      ${colabButtons("model", "完成品：お手本の29段階")}
+      ${colabButtons("mine", `あなたのコード：このページで書き換えた${N}段階をそのまま入れたもの`)}
+      ${colabButtons("model", `完成品：お手本の${N}段階`)}
 
       <h3>表を見て考えよう</h3>
       <ul>
@@ -624,6 +837,107 @@ def _run(code, inp):
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
     wireColabButtons($("explain"));
+    $("to-record").onclick = () => (location.hash = "#record");
+  }
+
+  // ───── 学習記録 ─────
+  // いつでも出せる（途中経過でもよい）。お手本と同じ結果になったかどうかも問わない。
+  // 中身は段階ごとの記録（試行回数・最後の結果・答えを使ったか）。PDF は印刷の画面から保存する
+  function ymdOf(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? "" : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  }
+  function loadText(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+  function saveText(k, v) { try { if (v.trim()) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { /* 無視 */ } }
+  // ファイル名に使えない文字を除く
+  const fileSafe = (v) => v.replace(/[\\/:*?"<>|\s]+/g, "");
+  function renderRecord() {
+    $("main").classList.add("single");
+    $("work").innerHTML = "";
+    const logs = STEPS.map((s, i) => loadLog(i));
+    // 最後の結果：Python の準備ができていれば、いまのコードで確かめた結果。まだなら、最後に実行したときの結果
+    const lastSame = (i) => (py ? done[i] : logs[i].lastSame);
+    const sum = (f) => logs.reduce((a, g, i) => a + f(g, i), 0);
+    const nRun = sum((g) => (g.runs ? 1 : 0));
+    const total = sum((g) => g.runs);
+    const nSame = sum((g, i) => (g.runs && lastSame(i) ? 1 : 0));
+    // 答えの使い方は2種類：● ボタンで解答をそのまま入れた、○ 答えの欄を開いてお手本を見た（写経を含む）
+    const nInserted = sum((g) => (g.inserted ? 1 : 0));
+    const nOpened = sum((g) => (g.opened ? 1 : 0));
+    const nMemo = STEPS.filter((s, i) => !memoIsEmpty(loadMemo(i))).length;
+    const firsts = logs.map((g) => g.first).filter(Boolean).sort();
+    const lasts = logs.map((g) => g.last).filter(Boolean).sort();
+    const period = firsts.length ? `${ymdOf(firsts[0])} 〜 ${ymdOf(lasts[lasts.length - 1])}` : "（まだ実行していません）";
+    const today = ymdOf(new Date().toISOString());
+    const rows = STEPS.map((s, i) => {
+      const g = logs[i];
+      const ans = (g.inserted ? "●" : "") + (g.opened ? "○" : "");
+      const result = !g.runs ? '<span class="muted">未着手</span>' : lastSame(i) ? "同じ" : '<span class="ng">違う</span>';
+      const cls = !g.runs ? ' class="notrun"' : g.inserted ? ' class="inserted"' : "";
+      return `<tr${cls}>
+        <td class="num">${i + 1}</td><td>${esc(s.title)}</td><td class="num">${g.runs}</td>
+        <td>${result}</td>
+        <td class="num">${g.firstOk === null ? "—" : g.firstOk + " 回目"}</td>
+        <td class="ans">${ans}</td></tr>`;
+    }).join("");
+    // 2枚目以降：自分で書いたメモ（書いた段階だけ）
+    const memos = STEPS.map((s, i) => ({ s, i, m: loadMemo(i) })).filter((x) => !memoIsEmpty(x.m));
+    const para = (t) => esc(t.trim()).replace(/\n/g, "<br>");
+    const memoHtml = memos.length ? `
+      <article class="rec rec-memos">
+        <h2>メモ（自分で書いたこと）</h2>
+        ${memos.map(({ s, i, m }) => `<section class="memo-one">
+          <h3>段階 ${i + 1}. ${esc(s.title)}</h3>
+          ${m.stuck.trim() ? `<p class="memo-lbl">引っかかったところ</p><p class="memo-txt">${para(m.stuck)}</p>` : ""}
+          ${m.solved.trim() ? `<p class="memo-lbl">どう解決したか</p><p class="memo-txt">${para(m.solved)}</p>` : ""}
+        </section>`).join("")}
+      </article>` : "";
+    const name = loadText(NAME_STORE), sid = loadText(SID_STORE);
+    $("explain").innerHTML = `<div class="recpage">
+      <p class="partlabel no-print">まとめ</p><h2 class="no-print">学習記録</h2>
+      <div class="no-print recctl">
+        <p>いつでも、途中までの記録を PDF に保存できます。氏名（と学籍番号）を入れて「PDF に保存」を押してください。印刷の画面が開くので、送信先（プリンター）を<strong>「PDF に保存」</strong>にして保存します。</p>
+        <div class="recfields">
+          <label class="fld"><span>氏名</span><input type="text" id="rec-name" autocomplete="name" value="${esc(name)}"></label>
+          <label class="fld"><span>学籍番号（任意）</span><input type="text" id="rec-sid" autocomplete="off" value="${esc(sid)}"></label>
+        </div>
+        <div class="actions"><button id="rec-print" class="primary" type="button">PDF に保存</button></div>
+        <p class="small">下の表は、このブラウザに残っている記録から作っています。PC やブラウザを変えたときは、先に「ファイルから再開」で進み具合を読み込んでください。${nRun < N ? `<br>まだ実行していない段階が ${N - nRun} 段階あります（表では「未着手」）。` : ""}</p>
+      </div>
+      <article class="rec">
+        <h1>正規表現演習　学習記録</h1>
+        <table class="rec-meta"><colgroup><col class="c-key"><col></colgroup>
+          <tr><th>氏名</th><td id="rec-name-view">${esc(name)}</td></tr>
+          <tr><th>学籍番号</th><td id="rec-sid-view">${esc(sid)}</td></tr>
+          <tr><th>演習</th><td>正規表現演習（Python 版）β版 v${APP_VERSION}</td></tr>
+          <tr><th>出力した日</th><td>${today}</td></tr>
+          <tr><th>学習した期間</th><td>${period}</td></tr>
+          <tr><th>実行した段階</th><td>${nRun} / ${N} 段階${nRun < N ? "（途中経過）" : ""}</td></tr>
+          <tr><th>試行の合計</th><td>${total} 回</td></tr>
+          <tr><th>最後の結果がお手本と同じ</th><td>${nSame} / ${N} 段階</td></tr>
+          <tr><th>答え ●（ボタンで入れた）</th><td>${nInserted} 段階</td></tr>
+          <tr><th>答え ○（欄を開いて見た）</th><td>${nOpened} 段階</td></tr>
+          <tr><th>メモを書いた</th><td>${nMemo} 段階${nMemo ? "（メモは2枚目以降）" : ""}</td></tr>
+        </table>
+        <table class="rec-steps">
+          <colgroup><col class="c-no"><col><col class="c-runs"><col class="c-res"><col class="c-first"><col class="c-ans"></colgroup>
+          <thead><tr><th>段階</th><th>内容</th><th>試行</th><th>最後の結果</th><th>初めて同じに</th><th>答え</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <p class="rec-note">試行：違うパターンで「実行」した回数。最後の結果：お手本と同じ結果になったか（未着手＝まだ実行していない）。初めて同じに：何回目の試行でお手本と同じになったか。答え：●＝「答え（お手本）を入れる」ボタンで解答をそのまま入れた。○＝「答え：お手本のパターンと読み方」の欄を開いてお手本を見た（見ながら書き写した場合を含む）。</p>
+      </article>${memoHtml}</div>`;
+    $("rec-name").addEventListener("input", (e) => { saveText(NAME_STORE, e.target.value); $("rec-name-view").textContent = e.target.value.trim(); });
+    $("rec-sid").addEventListener("input", (e) => { saveText(SID_STORE, e.target.value); $("rec-sid-view").textContent = e.target.value.trim(); });
+    $("rec-print").onclick = () => {
+      const nm = $("rec-name").value.trim(), id = $("rec-sid").value.trim();
+      if (!nm && !confirm("氏名が入っていません。このまま PDF にしますか？")) return;
+      // 保存するときのファイル名は、ページの題名から付けられる
+      const d = new Date(), title = document.title;
+      const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+      document.title = ["学習記録_正規表現演習", fileSafe(id), fileSafe(nm) || "氏名なし", ymd].filter(Boolean).join("_");
+      window.addEventListener("afterprint", () => (document.title = title), { once: true });
+      window.print();
+    };
   }
 
   // ───── Colab 用の書き出し ─────
@@ -708,12 +1022,13 @@ def _run(code, inp):
   // ───── 移動 ─────
   function pageFromHash() {
     const h = location.hash;
-    if (h === "#final") return pages.length - 1;
+    if (h === "#final") return FINAL;
+    if (h === "#record") return RECORD;
     const m = h.match(/^#step-(\d+)$/);
     if (m) { const k = +m[1]; if (k >= 1 && k <= N) return k; }
     return 0;
   }
-  function hashOf(k) { return k === 0 ? "#intro" : k === pages.length - 1 ? "#final" : "#step-" + k; }
+  function hashOf(k) { return k === 0 ? "#intro" : k === FINAL ? "#final" : k === RECORD ? "#record" : "#step-" + k; }
   function buildJump() {
     const sel = $("jump");
     let html = '<option value="0">はじめに</option>';
@@ -722,7 +1037,7 @@ def _run(code, inp):
       STEPS.forEach((s, i) => { if (s.part === p.id) html += `<option value="${i + 1}">${i + 1}. ${esc(s.title)}</option>`; });
       html += "</optgroup>";
     });
-    html += `<option value="${pages.length - 1}">表を確かめる</option>`;
+    html += `<option value="${FINAL}">表を確かめる</option><option value="${RECORD}">学習記録</option>`;
     sel.innerHTML = html;
     sel.onchange = () => (location.hash = hashOf(+sel.value));
     updateJumpMarks();
@@ -735,6 +1050,7 @@ def _run(code, inp):
     const p = pages[cur];
     if (p.type === "intro") renderIntro();
     else if (p.type === "final") renderFinal();
+    else if (p.type === "record") renderRecord();
     else renderStep(p.i);
     window.scrollTo(0, 0);
   }
@@ -752,6 +1068,7 @@ def _run(code, inp):
     $("save-browser").onclick = saveBrowser;
     $("save-progress").onclick = saveProgress;
     $("load-progress").onclick = () => $("load-file").click();
+    $("to-record-top").onclick = () => (location.hash = "#record");
     $("load-file").onchange = (e) => { const f = e.target.files[0]; if (f) loadProgress(f); e.target.value = ""; };
     buildJump();
     render();
