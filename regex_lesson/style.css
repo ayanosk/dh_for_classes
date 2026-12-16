@@ -146,6 +146,19 @@ mark { background: var(--hit-bg); color: inherit; outline: 1px solid var(--hit-b
 .lines .ln.add { background: var(--add-bg); }
 .lines .ln.del { background: var(--del-bg); text-decoration: line-through; text-decoration-color: var(--muted); }
 .lines .gap { color: var(--muted); padding-left: 3.6em; font-size: 0.9em; }
+/* メモと、試したパターンの履歴 */
+.memo { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 4px; }
+.memo-text { width: 100%; resize: vertical; font: inherit; font-size: 0.92rem; line-height: 1.6; padding: 6px 8px;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.memo-text:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+details.hist { border: 1px solid var(--border); border-radius: 4px; padding: 6px 12px; margin: 8px 0; background: var(--panel); }
+details.hist summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+.histlist { margin: 6px 0 0; padding-left: 1.6em; max-height: 50vh; overflow: auto; }
+.histlist li { margin: 0 0 8px; font-size: 0.9em; }
+.histhead .ok { color: var(--ok); font-weight: 700; }
+.histhead .ng { color: var(--ng); font-weight: 700; }
+.histpat code { white-space: pre-wrap; word-break: break-all; }
+.histlist pre.block { margin: 2px 0; }
 .err { color: var(--ng); white-space: pre-wrap; font-family: var(--mono); font-size: 0.85em; }
 
 table.result { border-collapse: collapse; font-size: 0.85rem; width: 100%; }
@@ -160,3 +173,50 @@ details.explain-helpers ol, details.explain-helpers ul { padding-left: 1.4em; }
 .dlrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; margin: 6px 0; background: var(--panel); }
 .dlrow .dllabel { flex: 1 1 100%; font-size: 0.9em; }
 pre.block { background: var(--code-bg); padding: 8px 10px; border-radius: 4px; overflow-x: auto; font-size: 0.85em; }
+
+/* 履歴の印（答えを入れた・お手本を貼り付けた） */
+.srctag { margin-left: 8px; font-size: 0.78rem; padding: 0 6px; border-radius: 8px; border: 1px solid var(--g3b); background: var(--g3); }
+
+/* 学習記録（ページ全体を中央に寄せる） */
+.recpage { max-width: 820px; margin: 0 auto; }
+.recfields { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.recctl .fld input { width: min(100%, 260px); font-size: 1rem; padding: 4px 6px; }
+.rec { margin: 24px 0; padding: 20px 24px; background: #fff; color: #1f2328; border: 1px solid #c9c4b8; }
+.rec h1 { font-size: 1.3rem; margin: 0 0 12px; }
+.rec table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 0.82rem; line-height: 1.4; }
+.rec th, .rec td { border: 1px solid #c9c4b8; padding: 2px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.rec th { background: #f3f1ec; font-weight: 600; }
+.rec .rec-meta { margin-bottom: 12px; }
+.rec col.c-key { width: 30%; }
+.rec col.c-no { width: 7%; } .rec col.c-runs { width: 7%; } .rec col.c-res { width: 13%; } .rec col.c-first { width: 14%; } .rec col.c-ans { width: 8%; }
+.rec td.num { text-align: right; }
+.rec tr.inserted td { background: #fff4d6; }
+.rec td.ans { text-align: center; letter-spacing: 0.15em; }
+.rec tr.notrun td { color: #8a9099; }
+.rec .ng { color: #b3261e; }
+.rec .muted { color: #8a9099; }
+.rec .rec-note { font-size: 0.72rem; color: #5f6670; margin: 8px 0 0; line-height: 1.5; }
+.rec-memos h2 { font-size: 1.1rem; margin: 0 0 8px; }
+.memo-one { border-top: 1px solid #c9c4b8; padding: 6px 0 4px; break-inside: avoid; }
+.memo-one h3 { font-size: 0.95rem; margin: 0 0 2px; }
+.memo-lbl { font-size: 0.78rem; color: #5f6670; margin: 4px 0 0; }
+.memo-txt { margin: 0; white-space: normal; overflow-wrap: anywhere; }
+
+@media print {
+  @page { size: A4 portrait; margin: 10mm; }
+  html, body { background: #fff; color: #1f2328; font-size: 11pt; }
+  .top, .no-print, #work { display: none !important; }
+  main, main.single { display: block; min-height: 0; }
+  .pane { padding: 0; border: none !important; }
+  .recpage, .rec { width: auto; max-width: 100%; margin: 0; padding: 0; border: none; }
+  .rec h1 { font-size: 15pt; margin: 0 0 3mm; }
+  .rec table { font-size: 7.5pt; line-height: 1.2; }
+  .rec th, .rec td { padding: 0.35mm 1.5mm; }
+  .rec .rec-meta { margin-bottom: 3mm; }
+  .rec .rec-note { font-size: 6.5pt; margin: 2mm 0 0; }
+  .rec-memos { break-before: page; }
+  .rec-memos h2 { font-size: 13pt; }
+  .memo-one h3 { font-size: 10pt; }
+  .memo-txt { font-size: 9.5pt; line-height: 1.5; }
+  .rec tr.inserted td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
