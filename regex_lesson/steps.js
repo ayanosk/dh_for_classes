@@ -76,7 +76,7 @@ text = resub(text, before, after)`,
     title: "注記の行を消す",
     body: String.raw`<p>本文でない行は、柱のほかにもあります。まず <code>Received out of regular order.</code>（「順番どおりに届かなかった報告」という注記）の行を消します。形は前の段階（柱）と同じです。</p>
 <p>違うのは最後の <code>\n+</code> です。この行のうしろには空行が続いているので、改行を1つ以上まとめて消して、空行も残さないようにします。</p>`,
-    goal: `「Received out of regular order.」という注記の行を、うしろの空行もいっしょに消したい。`,
+    goal: `「Received out of regular order.」という注記の行を、うしろの空行ごと消したい。`,
     ex: [`Received out of regular order.⏎⏎`, `（行ごと消える）`],
     parts: String.raw`^.* :: 行頭から何でも。行全体を対象にするため
 Received out of regular order :: 注記の手がかり
@@ -90,9 +90,9 @@ text = resub(text, before, after)`,
     part: "p1",
     id: "ref-line",
     title: "参照の行を消す",
-    body: String.raw`<p><code>For month of December, 1907, see Public Health Reports, …</code> は「別の号を見よ」という参照で、本文ではありません。前の段階と同じ形で、行ごと消します。</p>
+    body: String.raw`<p><code>For month of December, 1907, see Public Health Reports, …</code> は「別の号を見よ」という参照で、本文ではありません。前の段階と同じ形で、うしろの空行ごと消します。</p>
 <p>手がかりには、この行にしかない語を選びます。<code>December</code> や <code>1907</code> は本文の記録にも出てくるので、手がかりにすると本文まで消えてしまいます。</p>`,
-    goal: `「For month of December, 1907, see Public Health Reports, …」という参照の行を、行ごと消したい。`,
+    goal: `「For month of December, 1907, see Public Health Reports, …」という参照の行を、うしろの空行ごと消したい。`,
     ex: [`For month of December, 1907, see Public Health Reports, …⏎⏎`, `（行ごと消える）`],
     parts: String.raw`^.* :: 行頭から何でも
 see Public Health Reports :: 参照の行にしかない手がかり
@@ -108,7 +108,7 @@ text = resub(text, before, after)`,
     title: "表題の2行をまとめて消す",
     body: String.raw`<p>表題は2行に分かれています：<code>STATISTICAL REPORTS …</code> と <code>… UNTABULATED.</code>。手がかりが2つになるので、同じ形の置換を2回書くこともできますが、選択の <code>|</code> を使うと1つにまとめられます。</p>
 <p><code>(A|B)</code> は「A か B のどちらか」です。<code>( )</code> で囲まないと、<code>|</code> がパターン全体を左右に分けてしまいます（<code>^.*A</code> か <code>B.*\n+</code> の意味になる）。</p>`,
-    goal: `表題の2行（「STATISTICAL REPORTS …」と「… UNTABULATED.」）を、1つのパターンでまとめて消したい。`,
+    goal: `表題の2行（「STATISTICAL REPORTS …」と「… UNTABULATED.」）を、うしろの空行ごと、1つのパターンでまとめて消したい。`,
     ex: [`STATISTICAL REPORTS …⏎… UNTABULATED.⏎⏎`, `（2行とも消える）`],
     parts: String.raw`^.* :: 行頭から何でも
 (STATISTICAL REPORTS|UNTABULATED) :: 2つの手がかりの、どちらか1つがあればよい
@@ -156,7 +156,7 @@ text = resub(text, before, after)`,
     body: String.raw`<p>前の段階の結果で、まだ改行が3つ以上続いている所を探してみましょう。次の行が <code>Cases</code>（患者数）で始まる所は、大文字で始まりますが、前の記録の続きです。ここも空白でつなぎます。</p>
 <p>大文字の地名や <code>Month</code> で始まる所（記録と記録のあいだ）は、つながずに残します。</p>`,
     goal: `次の行が「Cases」で始まる所も、前の段落につなぎたい（記録と記録のあいだは、つながない）。`,
-    ex: [`… from tuberculosis.⏎⏎⏎⏎Cases: Diphtheria …`, `… from tuberculosis. Cases: Diphtheria …`],
+    ex: [`… from tuberculosis.⏎⏎⏎⏎⏎Cases: Diphtheria …`, `… from tuberculosis. Cases: Diphtheria …`],
     parts: String.raw`\n{3,} :: 改行が3つ以上
 (?=Cases) :: 直後が Cases のときだけ。Cases は消さずに残す`,
     tip: String.raw`前の段階とこの段階は、<code>(?=[a-z]|Cases)</code> と書けば1つにまとめられます。`,
@@ -367,7 +367,8 @@ text = resub(text, before, after)`,
     id: "reported",
     title: "not のない reported を消す",
     body: String.raw`<p><code>2 from tuberculosis reported.</code> の reported は、このままだと病名の一部と見なされてしまいます。一方、<code>Total number of deaths not reported.</code> の reported は、あとで目印に使うので残します。</p>
-<p><code>(?&lt;!not)</code> は否定戻り読みで、「直前が not でない」ことを確かめます。</p>`,
+<p><code>(?&lt;!not)</code> は否定戻り読みで、「直前が not でない」ことを確かめます。</p>
+<p>California の <code>Total number of deaths reported to the State board of health</code> の reported も当たって消えますが、この文はあとの段階で丸ごと消すので、かまいません。</p>`,
     goal: `病名のうしろの reported を消したい（not reported の reported は、あとで使うので残す）。`,
     ex: [`2 from tuberculosis reported.`, `2 from tuberculosis.`],
     parts: String.raw`(?<!not) :: 直前が not でない所だけに絞る。確かめるだけ
@@ -498,7 +499,7 @@ text = resub(text, before, after)`,
     body: String.raw`<p>内訳は <code>diphtheria 1, enteric fever 4, scarlet fever 11, …</code> のように、「病名 数」がカンマで並んでいます。行に分ける前に、この区切りをタブにして、1つ1つの「病名 数」を列にします。</p>
 <p>区切りは「数のうしろの、カンマなどの記号と空白」で、直後は次の病名（文字）です。OCR では <code>scarlet fever 2,693 smallpox 167</code> のようにカンマが抜けている所もあるので、記号は0個でも当たるようにします。<code>1,218</code> のような3桁区切りのカンマは、うしろが空白でなく数字なので当たりません。</p>`,
     goal: `内訳の「病名 数」と「病名 数」のあいだの区切り（「, 」など）を、タブにしたい。`,
-    ex: [`Deaths→diphtheria 1, enteric fever 4, tuberculosis 49.`, `Deaths→diphtheria 1→enteric fever 4→tuberculosis 49.`],
+    ex: [`Deaths→diphtheria 1, enteric fever 4, … tuberculosis 49.`, `Deaths→diphtheria 1→enteric fever 4→…→tuberculosis 49.`],
     parts: String.raw`(\d) :: 区切りの前の数の、最後の1桁。消さずに \1 で書き戻す
 [,.;]*  :: カンマなどの記号が0個以上（抜けている所もある）と、そのうしろの空白
 (?=[A-Za-z]) :: 直後が次の病名の文字のときだけ。確かめるだけで、消さない`,
